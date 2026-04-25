@@ -395,4 +395,35 @@ button {
   .mode-tabs {
     justify-content: flex-start; /* Tabs align left when wrapped. */
   }
+
+  textarea {
+    width: 100%; /* I make notes fill the form width. */
+    min-height: 110px; /* Safeguarding notes need space, not a tiny box. */
+    padding: 12px 14px; /* Comfortable typing space. */
+    border-radius: 16px; /* Rounded field to match inputs. */
+    border: 3px solid var(--border); /* Clear visible border. */
+    background: var(--panel); /* Theme background. */
+    color: var(--text); /* Theme text. */
+    font-weight: 800; /* Readable text. */
+    resize: vertical; /* Admin can make the box taller if needed. */
+  }
+  
+  .edit-panel {
+    grid-column: 1 / -1; /* The edit form gets full width because it has important data. */
+  }
+  
+  .danger {
+    background: var(--danger); /* Delete button uses warning colour. */
+    .session-box {
+      margin: 14px 0; /* I keep the session control close to check-in actions. */
+      padding: 14px; /* I give the session box enough space to feel important. */
+      border-radius: 20px; /* I match the rounded dashboard style. */
+      border: 3px solid var(--border); /* I keep the session box clearly separated. */
+      background: var(--soft); /* I use the softer card colour so it fits the kiosk screen. */
+    }
+    
+    .danger {
+      background: var(--danger); /* I make delete buttons clearly different from normal actions. */
+    }
+  }
 }

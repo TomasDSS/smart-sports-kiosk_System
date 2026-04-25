@@ -1,52 +1,43 @@
-const express = require("express"); // I use express to create login/register routes.
-const bcrypt = require("bcryptjs"); // I use bcrypt to hash and compare passwords.
+const express = require("express"); // I use express to create auth routes.
+const bcrypt = require("bcryptjs"); // I use bcrypt to check hashed passwords.
 const jwt = require("jsonwebtoken"); // I use JWT to create login tokens.
-const User = require("../models/User"); // I load the user account model.
-const AuditLog = require("../models/AuditLog"); // I load audit logs so login actions are traceable.
+const User = require("../models/User"); // I load the user model.
+const AuditLog = require("../models/AuditLog"); // I load audit logs, but safely.
 
-const router = express.Router(); // I create a mini router for authentication.
+const router = express.Router(); // I create the auth router.
 
-async function createAuditLog(logData) {
+async function safeAudit(logData) {
   try {
-    await AuditLog.create(logData); // I save audit logs quietly so the main route can keep working.
+    await AuditLog.create(logData); // I try to save an audit log.
   } catch (error) {
-    console.log("Audit log failed:", error.message); // I log audit problems without crashing login.
+    console.log("Audit log skipped:", error.message); // I never let audit logging break login.
   }
 }
 
 router.post("/register", async (req, res) => {
   try {
-    const { name, email, password, role } = req.body; // I collect new account details.
+    const { name, email, password, role } = req.body; // I get account details.
 
     if (!name || !email || !password) {
-      return res.status(400).json({ message: "Name, email and password are required." }); // I block incomplete accounts.
+      return res.status(400).json({ message: "Name, email and password are required." }); // I block missing data.
     }
 
-    const existingUser = await User.findOne({ email }); // I check if the email already exists.
+    const existingUser = await User.findOne({ email }); // I check for duplicate email.
 
     if (existingUser) {
-      await createAuditLog({
-        action: "REGISTER_BLOCKED",
-        actorName: name,
-        actorRole: role || "staff",
-        outcome: "Blocked",
-        message: "Registration blocked because email already exists.",
-        metadata: { email },
-      }); // I log the blocked registration attempt.
-
-      return res.status(400).json({ message: "An account with this email already exists." }); // I return a clear message.
+      return res.status(400).json({ message: "An account with this email already exists." }); // I block duplicate account.
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10); // I hash the password before saving it.
+    const hashedPassword = await bcrypt.hash(password, 10); // I hash the password.
 
     const user = await User.create({
       name,
       email,
       password: hashedPassword,
       role: role || "staff",
-    }); // I create the user account.
+    }); // I create the user.
 
-    await createAuditLog({
+    await safeAudit({
       action: "REGISTER_SUCCESS",
       actorName: user.name,
       actorRole: user.role,
@@ -54,7 +45,7 @@ router.post("/register", async (req, res) => {
       outcome: "Success",
       message: "User account created successfully.",
       metadata: { email: user.email },
-    }); // I log the new account creation.
+    }); // I log register without risking the route.
 
     res.status(201).json({
       message: "User account created successfully.",
@@ -64,65 +55,31 @@ router.post("/register", async (req, res) => {
         email: user.email,
         role: user.role,
       },
-    }); // I return safe user data, never the password.
+    }); // I return safe user data.
   } catch (error) {
-    await createAuditLog({
-      action: "REGISTER_FAILED",
-      outcome: "Failed",
-      message: "Registration failed due to a server error.",
-      metadata: { error: error.message },
-    }); // I log failed registration.
-
-    res.status(500).json({
-      message: "Failed to create user account.",
-      error: error.message,
-    }); // I return a clear server error.
+    console.log("Register error:", error.message); // I show real backend error.
+    res.status(500).json({ message: "Failed to create user account.", error: error.message }); // I return useful error.
   }
 });
 
 router.post("/login", async (req, res) => {
   try {
-    const { email, password } = req.body; // I collect login details.
+    const { email, password } = req.body; // I get login details.
 
     if (!email || !password) {
-      await createAuditLog({
-        action: "LOGIN_BLOCKED",
-        outcome: "Blocked",
-        message: "Login blocked because email or password was missing.",
-        metadata: { email: email || "missing" },
-      }); // I log missing login fields.
-
-      return res.status(400).json({ message: "Email and password are required." }); // I block incomplete login.
+      return res.status(400).json({ message: "Email and password are required." }); // I block empty login.
     }
 
-    const user = await User.findOne({ email }); // I find the user by email.
+    const user = await User.findOne({ email }); // I find the user.
 
     if (!user || !user.isActive) {
-      await createAuditLog({
-        action: "LOGIN_FAILED",
-        actorName: email,
-        outcome: "Failed",
-        message: "Login failed because account was not found or inactive.",
-        metadata: { email },
-      }); // I log failed login without revealing too much.
-
-      return res.status(401).json({ message: "Invalid login details." }); // I keep login errors vague for security.
+      return res.status(401).json({ message: "Invalid login details." }); // I keep this vague for security.
     }
 
-    const passwordMatches = await bcrypt.compare(password, user.password); // I compare typed password with stored hash.
+    const passwordMatches = await bcrypt.compare(password, user.password); // I compare password with hash.
 
     if (!passwordMatches) {
-      await createAuditLog({
-        action: "LOGIN_FAILED",
-        actorName: user.name,
-        actorRole: user.role,
-        actorId: String(user._id),
-        outcome: "Failed",
-        message: "Login failed because password was incorrect.",
-        metadata: { email },
-      }); // I log wrong password attempts.
-
-      return res.status(401).json({ message: "Invalid login details." }); // I keep the error safe and simple.
+      return res.status(401).json({ message: "Invalid login details." }); // I block wrong password.
     }
 
     const token = jwt.sign(
@@ -134,9 +91,9 @@ router.post("/login", async (req, res) => {
       },
       process.env.JWT_SECRET,
       { expiresIn: "2h" }
-    ); // I create a secure login token for 2 hours.
+    ); // I create a 2-hour token.
 
-    await createAuditLog({
+    await safeAudit({
       action: "LOGIN_SUCCESS",
       actorName: user.name,
       actorRole: user.role,
@@ -144,7 +101,7 @@ router.post("/login", async (req, res) => {
       outcome: "Success",
       message: "User logged in successfully.",
       metadata: { email: user.email },
-    }); // I log successful login.
+    }); // I log login, but safely.
 
     res.json({
       message: "Login successful.",
@@ -155,20 +112,11 @@ router.post("/login", async (req, res) => {
         email: user.email,
         role: user.role,
       },
-    }); // I return the token and safe user info.
+    }); // I return token and user.
   } catch (error) {
-    await createAuditLog({
-      action: "LOGIN_FAILED",
-      outcome: "Failed",
-      message: "Login failed due to a server error.",
-      metadata: { error: error.message },
-    }); // I log server-side login failure.
-
-    res.status(500).json({
-      message: "Login failed.",
-      error: error.message,
-    }); // I return server error.
+    console.log("Login error:", error.message); // I show the real backend error.
+    res.status(500).json({ message: "Login failed.", error: error.message }); // I return useful error.
   }
 });
 
-module.exports = router; // I export the auth routes so server.js can use them.
+module.exports = router; // I export auth routes.
